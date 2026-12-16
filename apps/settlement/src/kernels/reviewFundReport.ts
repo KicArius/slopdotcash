@@ -423,6 +423,8 @@ export function verifyGivingReport(
   }
 
   const seenPulls = new Set<string>();
+  const excludedDeciders = new Set<string>();
+  const countedDeciders = new Set<string>();
   const paidByDecider = new Map<string, bigint>();
   const decisionsByDecider = new Map<string, number>();
   const paidDecisionsByDecider = new Map<string, number>();
@@ -472,6 +474,27 @@ export function verifyGivingReport(
       conservation = false;
       violations.push(`Receipt #${String(receipt.sequence)} has invalid amountBase`);
       continue;
+    }
+
+    if (fee !== undefined && cap !== undefined && budget !== undefined && fee > 0n) {
+      const expectedStatus = excludedDeciders.has(receipt.deciderGithubId)
+        ? "excluded"
+        : (paidByDecider.get(receipt.deciderGithubId) ?? 0n) + fee > cap
+          ? "stopped_at_maintainer_cap"
+          : receiptSum + fee > budget
+            ? "stopped_at_fund_budget"
+            : "paid";
+      if (receipt.status === "excluded" && countedDeciders.has(receipt.deciderGithubId)) {
+        payoutsOk = false;
+        violations.push(`Receipt #${String(receipt.sequence)} excludes maintainer ${receipt.deciderGithubId} after an earlier counted receipt in the same month`);
+      } else if (receipt.status !== "excluded" && receipt.status !== expectedStatus) {
+        if (expectedStatus === "stopped_at_maintainer_cap" || receipt.status === "stopped_at_maintainer_cap") maintainerCap = false;
+        if (expectedStatus === "stopped_at_fund_budget" || receipt.status === "stopped_at_fund_budget") monthlyBudget = false;
+        if (expectedStatus === "excluded") payoutsOk = false;
+        violations.push(`Receipt #${String(receipt.sequence)} status "${receipt.status}" does not follow settlement order: expected "${expectedStatus}" at that point`);
+      }
+      if (receipt.status === "excluded") excludedDeciders.add(receipt.deciderGithubId);
+      else countedDeciders.add(receipt.deciderGithubId);
     }
 
     decisionsByDecider.set(receipt.deciderGithubId, (decisionsByDecider.get(receipt.deciderGithubId) ?? 0) + 1);
